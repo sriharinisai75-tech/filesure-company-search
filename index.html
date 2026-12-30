@@ -1,0 +1,104 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Company search</title>
+<style>
+:root{--ink:#14213d;--blue:#1d3f8f;--soft:#5b6478;--line:#d9deea;--bg:#f6f8fc}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{background:var(--blue);color:#fff;padding:28px 16px}main,header div{max-width:760px;margin:auto}main{padding:16px}
+h1{margin:0;font:600 1.8rem/1.2 Georgia,serif}input,select,button{font:inherit;color:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:#fff}
+#q{width:100%;font-size:1.15rem;border:2px solid var(--blue)}.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.row select{flex:1;min-width:140px}
+button{cursor:pointer}#msg{color:var(--soft)}#msg.flash{background:#fff1b8}
+details{background:#fff;border:1px solid var(--line);border-radius:6px;margin:8px 0;overflow-wrap:anywhere}summary{cursor:pointer;padding:12px 14px}
+.name{font:600 1.08rem Georgia,serif}.meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.9rem;color:var(--soft)}
+.tag{font-weight:600;color:#8a4b00}.Active{color:#146c43}.Strike{color:#a4262c}dl{margin:0;padding:0 14px 14px;font-size:.95rem}dt{color:var(--soft)}dd{margin:0 0 6px}
+:focus-visible{outline:3px solid #f0a500;outline-offset:2px}
+</style></head><body>
+<header><div><h1>Find a company</h1></div></header>
+<main>
+<input id="q" type="search" maxlength="100" autocomplete="off" aria-label="Company name, old name or company number" placeholder="Name, old name or company number">
+<div class="row"><select id="state" aria-label="State"><option value="">All states</option></select><select id="status" aria-label="Status"><option value="">All statuses</option></select><button id="clear">Clear filters</button><button id="share">Copy search link</button></div>
+<p id="msg" role="status">Loading companies…</p><div id="list"></div><button id="more" hidden>Show more</button>
+</main>
+<script src="search.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let companies = [], shown = 20;
+
+function readCSV(text) {
+  const rows = [[]]; let cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') { if (quoted && text[i+1] === '"') { cell += '"'; i++; } else quoted = !quoted; }
+    else if (!quoted && c === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (!quoted && c === '\n') { rows.at(-1).push(cell); rows.push([]); cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || rows.at(-1).length) rows.at(-1).push(cell);
+  const [head, ...body] = rows.filter(r => r.length);
+  return body.map(r => Object.fromEntries(head.map((h, i) => [h, r[i] || ''])));
+}
+
+const card = c => `<details><summary><div class="name">${esc(c.name)}</div>
+<div class="meta"><span class="tag ${c.status.split(' ')[0]}">${esc(c.status)}</span><span>${esc(c.state)}</span><span>Since ${c.incorporated.slice(0,4)}</span><span>${esc(c.company_number)}</span></div>
+${c.viaOld ? `<div class="meta">Matched old name: ${esc(c.old_name)}</div>` : ''}</summary>
+<dl><dt>Old name</dt><dd>${esc(c.old_name || 'None on record')}</dd><dt>Incorporated</dt><dd>${new Date(c.incorporated).toLocaleDateString('en-IN',{dateStyle:'long'})}</dd>
+<dt>Paid-up capital</dt><dd>₹${Number(c.paid_up_capital_inr).toLocaleString('en-IN')}</dd></dl>
+<dl><button data-copy="${esc(c.company_number)}">Copy company number</button></dl></details>`;
+
+function render() {
+  const query = $('q').value, filters = { state: $('state').value, status: $('status').value };
+  const { kind, results } = search(companies, query, filters);
+  const n = results.length, label = n === 1 ? '1 company' : n + ' companies';
+  let msg = {
+    all: `Enter a company name, old name or company number. Showing ${label}, Active first.`,
+    match: `${label} found.`,
+    close: `No exact match for “${query}”. Showing close matches.`,
+    suggest: `No match found. Did you mean one of these?`,
+    none: `No match for “${query}”. Check the spelling, type part of the name, or use the company number.`
+  }[kind];
+  if (!n && kind === 'all') msg = 'No companies have this state and status. Clear the filters.';
+  if (kind !== 'match' && kind !== 'all' && (filters.state || filters.status)) {
+    const other = search(companies, query);
+    if (other.kind === 'match') msg += ` ${other.results.length} match without filters. Clear filters to see them.`;
+  }
+  $('msg').textContent = msg;
+  $('list').innerHTML = results.slice(0, shown).map(card).join('');
+  $('more').hidden = n <= shown;
+  const p = new URLSearchParams(Object.entries({ q: query, ...filters }).filter(([, v]) => v));
+  history.replaceState(null, '', p.size ? '?' + p : location.pathname);
+}
+
+async function copy(button, text) {
+  const label = button.textContent;
+  try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+  catch { button.textContent = 'Could not copy'; }
+  setTimeout(() => button.textContent = label, 1500);
+}
+
+const reset = () => { shown = 20; render(); };
+$('q').oninput = $('state').onchange = $('status').onchange = reset;
+$('q').onkeydown = e => { if (e.key === 'Enter' && !$('q').value.trim()) { $('msg').className = 'flash'; setTimeout(() => $('msg').className = '', 1200); } };
+$('clear').onclick = () => { $('state').value = $('status').value = ''; reset(); };
+$('more').onclick = () => { shown += 20; render(); };
+$('share').onclick = e => copy(e.target, location.href);
+$('list').onclick = e => { if (e.target.dataset.copy) copy(e.target, e.target.dataset.copy); };
+
+async function load() {
+  try {
+    const res = await fetch('companies.csv');
+    if (!res.ok) throw new Error(res.status);
+    companies = readCSV(await res.text());
+    const params = new URLSearchParams(location.search);
+    for (const key of ['state', 'status']) {
+      $(key).length = 1;
+      for (const v of [...new Set(companies.map(c => c[key]))].sort()) $(key).add(new Option(v));
+      $(key).value = params.get(key) || '';
+      if ($(key).selectedIndex < 0) $(key).value = '';
+    }
+    $('q').value = (params.get('q') || '').slice(0, 100);
+    render();
+  } catch {
+    $('msg').innerHTML = 'The company list did not load. <button onclick="load()">Try again</button>';
+  }
+}
+load();
+</script></body></html>
